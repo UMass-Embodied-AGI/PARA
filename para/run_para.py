@@ -154,7 +154,7 @@ def _scores(P, R, n_f):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--items", required=True, help="items JSONL (see para/README.md)")
+    ap.add_argument("--items", required=True, help="items JSONL (see README.md#para)")
     ap.add_argument("--out", required=True, help="output / cache directory for this benchmark")
     ap.add_argument("--target", required=True, help="model under diagnosis, e.g. vllm:Qwen/Qwen3-VL-4B-Instruct")
     ap.add_argument("--oracle", action="append", required=True,

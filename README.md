@@ -13,38 +13,13 @@ Yao Zhang,
 
 [![Paper PDF](https://img.shields.io/badge/Paper-PDF-red?style=flat&logo=arXiv&logoColor=white)](https://arxiv.org/pdf/2610.21380)
 [![arXiv](https://img.shields.io/badge/arXiv-2610.21380-B31B1B?style=flat)](https://arxiv.org/abs/2610.21380)
-[![Evaluation Guide](https://img.shields.io/badge/Evaluation-Guide-blue?style=flat)](./para/README.md)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat)](./LICENSE)
 
 </div>
 
 <p align="center">
   <img src="./asset/teaser.png" width="100%" alt="Two models get the same question wrong. One misreads the table and the other makes a calculation error.">
 </p>
-
-## Introduction
-
-**Two models can fail the same question for different reasons.** In the example above, one model misreads
-a table entry and applies the formula correctly. The other reads the table correctly but makes
-a calculation error. An accuracy reward treats both responses alike.
-
-**Perception and Reasoning Attribution (PARA)** measures how often a model can correct its errors
-with better visual information or stronger reasoning. Across four models and 17 benchmarks, we find
-that reinforcement learning yields smaller gains when more errors are recoverable through perception.
-This motivates **Group-Relative Attention Distillation (GRAD)**, which uses the best rollout in a
-group to guide the visual attention of weaker rollouts.
-
-## News
-
-- **[2026-12]** Our paper was accepted at **ICLR 2027**.
-- **[2026-10]** Our [preprint](https://arxiv.org/abs/2610.21380) appeared on arXiv.
-
-## Documentation
-
-- [Installation](#installation)
-- [Evaluation](#evaluation) · [Input format and model backends](./para/README.md)
-- [Interpreting the results](#interpreting-the-results) · [Scoring](./para/scoring.py)
-- [GRAD](#grad) · [PyTorch implementation](./grad.py)
-- [Citation](#citation) · [License](#license)
 
 ## Installation
 
@@ -56,20 +31,18 @@ conda activate para
 python -m pip install -r requirements.txt
 ```
 
-The example uses a local [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)
-target and an OpenAI vision model as the reference. Install their backends on a machine with a
-GPU that supports vLLM, or [use API endpoints for both models](./para/README.md#model-backends).
+GRAD uses PyTorch. The PARA example below uses vLLM on a GPU and an OpenAI vision model.
 
 ```shell
-python -m pip install vllm openai
+python -m pip install torch vllm openai
 ```
 
-## Evaluation
+## PARA
 
-### 1. Prepare the benchmark
+[Perception and Reasoning Attribution](./para/run_para.py) measures how often better visual
+information or stronger reasoning helps a model correct its errors.
 
-[make_items.py](./para/make_items.py) saves images and one JSON record per question. This example
-selects 200 items from the [MMStar](https://huggingface.co/datasets/Lin-Chen/MMStar) validation split.
+Prepare 200 questions from [MMStar](https://huggingface.co/datasets/Lin-Chen/MMStar).
 
 ```shell
 python -m para.make_items \
@@ -78,88 +51,35 @@ python -m para.make_items \
     --multiple_choice --n 200 --out items/mmstar
 ```
 
-### 2. Run PARA
-
-Set `OPENAI_API_KEY` and `ORACLE_MODEL` in your environment. Choose a vision model that can
-answer questions and describe images. The reference model receives benchmark images and prompts.
+Set `OPENAI_API_KEY` and `ORACLE_MODEL` to your API key and a vision model ID. Run PARA
+with [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) as the target.
 
 ```shell
 python -m para.run_para \
     --items items/mmstar/items.jsonl \
     --target vllm:Qwen/Qwen3-VL-4B-Instruct \
     --oracle "openai:${ORACLE_MODEL:?Set ORACLE_MODEL first}" \
-    --limit 5 --out para_out/mmstar
+    --out para_out/mmstar
 ```
 
-Remove `--limit 5` for all 200 questions. Repeat `--oracle` to combine reference models.
-[run_para.py](./para/run_para.py) caches each stage in `--out` so you can resume an interrupted run.
-Use a fresh directory when changing the data, prompts, token budgets, or model weights.
-
-### 3. Read the output
-
-- `para.<target>.json` contains baseline accuracy, the number of errors (`n_F`), aggregate scores,
-  and a breakdown by reference model.
-- `para.<target>.per_sample.jsonl` records which interventions recovered each error.
-
-## Interpreting the results
-
-Both interventions start with the target model's errors. The model describing the image never
-sees the question.
-
-- **Perceptual headroom** (`PARA_PH`) measures the fraction recovered when the target receives a
-  reference description, either alone or alongside the image.
-- **Reasoning headroom** (`PARA_RH`) measures the fraction recovered when the reference answers
-  from the target's description alone. The reference must also answer correctly from the image.
-
-<p align="center">
-  <img src="./asset/para_main.png" width="100%" alt="PARA interventions and headroom across four models on PerceptionBench, MMMU, MathVista, and MME.">
-</p>
-
-On MME, stronger reasoning recovers 70% of Qwen3-VL-2B's errors and better visual information
-recovers 55%. For Gemma-3-27B, the pattern reverses (51% and 79%, respectively). The two
-percentages can sum to more than 100% because both interventions can recover the same error.
+Repeat `--oracle` to combine reference models. The output directory contains scores,
+per-question results, and cached responses. Use a new directory for each evaluation setup.
 
 ## GRAD
 
-[grad.py](./grad.py) implements the attention objective in Section 5 with PyTorch.
-It takes tensors from a GRPO trainer. The trainer supplies rollouts, rewards, advantages,
-and the policy loss.
+[Group-Relative Attention Distillation](./grad.py) adds an attention loss to a GRPO trainer.
+The highest-reward sibling supplies the attention target. The shortest response wins a tie.
 
-1. For each rollout, pass last-layer response queries and image keys to `visual_attention`.
-   Use tensors shaped `[heads, tokens, head_dim]` after rotary embeddings and key-head expansion.
-   Exclude padding. The function normalizes over image keys per head, then averages over heads
-   and response tokens.
-2. Stack the distributions as `[prompts, siblings, visual_tokens]`. Keep each prompt's complete
-   group together. Siblings must share the same visual layout. Use zero padding across prompts.
-3. Supply the old policy's attention as `old` and the current policy's differentiable attention
-   as `current`. Rewards, GRPO advantages, and response lengths each have shape `[prompts, siblings]`.
+Use `visual_attention(response_q, visual_k)` for each rollout's last-layer response queries
+and image keys. Exclude padding and keep each prompt's rollout group together.
 
 ```python
 from grad import grad_loss
 
+# current, old: [prompts, rollouts, visual tokens]
+# rewards, advantages, lengths: [prompts, rollouts]
 loss = grpo_loss + grad_loss(current, old, rewards, advantages, lengths)
 ```
 
-The highest-reward valid sibling supplies the detached target. The shortest response wins a tie.
-The loss averages advantage-weighted Jensen–Shannon divergence over valid negative-advantage
-students, with a default coefficient of 1 in the example above. For distributed training, select
-targets before splitting groups and normalize the summed loss by the global student count.
-
-Run the [CPU tests](./tests/test_grad.py) with `python -m pytest -q tests/test_grad.py` after
-installing PyTorch and pytest.
-
-## Citation
-
-```bibtex
-@inproceedings{yang2027perception,
-  title     = {Perception or Reasoning? Diagnosing and Tackling Reinforcement Learning Bottlenecks in {VLMs}},
-  author    = {Yang, Zeyuan and Chen, Zhuohao and Chen, Jiaben and Zhang, Yao and Shen, Maohao and Gan, Chuang},
-  booktitle = {International Conference on Learning Representations},
-  year      = {2027},
-  url       = {https://arxiv.org/abs/2610.21380}
-}
-```
-
-## License
-
-[Apache 2.0](./LICENSE).
+The loss updates only valid rollouts with negative advantages. It uses the current policy's
+attention for students and detached old-policy attention for targets.
