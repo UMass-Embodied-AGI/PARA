@@ -1,0 +1,25 @@
+The GRAD training framework in verl/ is adapted from Vision-SR1, EasyR1 and
+veRL. The PARA and GRAD authors modified the training code to capture visual
+attention, construct group targets, apply the distillation loss, and configure
+Qwen3-VL rollouts and seeding. Source comments and documentation were removed.
+The upstream copyright notices are reproduced below. See LICENSE for the
+Apache License, Version 2.0.
+
+verl/
+Copyright 2024 Bytedance Ltd. and/or its affiliates
+
+verl/trainer/core_algos.py
+Copyright 2022 The HuggingFace Team
+Includes code adapted from Hugging Face TRL.
+
+verl/models/transformers/flash_attention_utils.py
+Copyright 2024 The Fairseq Authors and the HuggingFace Inc. team
+Based on Hugging Face Transformers v4.49.0 modeling_flash_attention_utils.py.
+
+verl/models/transformers/qwen2_vl.py and qwen3_vl.py
+Copyright 2024 The Qwen team, Alibaba Group and the HuggingFace Inc. team
+Based on Hugging Face Transformers v4.49.0 modeling_qwen2_vl.py.
+
+verl/utils/torch_functional.py
+Copyright Meta Platforms, Inc. and affiliates
+Includes code from llama-cookbook v0.0.5.
