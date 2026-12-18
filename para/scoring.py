@@ -1,51 +1,36 @@
-"""Answer scoring for PARA: exact match on the \\boxed{} answer.
+"""Normalized exact match on the final boxed answer."""
 
-Identical to the scorer behind the reported PARA numbers (normalisation, yes/no <-> 1/0 mapping, option-letter
-and numeric matching).
-"""
 import re
 
 
-def norm(s):
-    s = str(s).strip()
-    m = re.search(r"\\boxed\{([^}]*)\}", s)
-    if m:
-        s = m.group(1)
-    return s.strip().strip(".").lower()
+def norm(value):
+    return " ".join(str(value).strip().rstrip(".").casefold().split())
 
 
-def _yesno(s):
-    """Canonical yes/no token ('1'=yes/true, '0'=no/false). HallusionBench/MME store the yes/no gold as
-    1/0, while the model answers 'Yes'/'No' — without this map, correct() scores every such sample wrong
-    (HallusionBench base collapsed to 0.5%). Matches yes/no at the START so a boxed phrase ('No, because…')
-    still resolves; also passes through bare 1/0."""
-    s = s.strip().strip(".").lower()
-    if re.match(r"^(yes|true)\b", s):
-        return "1"
-    if re.match(r"^(no|false)\b", s):
-        return "0"
-    if s in ("1", "0"):
-        return s
-    return None
+def final_answer(text):
+    """Read the last box, including braces inside LaTeX expressions."""
+    boxes = list(re.finditer(r"\\boxed\s*\{", text))
+    if not boxes:
+        return ""
+    start = boxes[-1].end()
+    depth = 1
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if not depth:
+                return text[start:i]
+    return ""
 
 
 def correct(pred, gold, qtype=""):
-    p, g = norm(pred), norm(gold)
-    if not p:
+    if pred is None or gold is None:
         return False
-    # yes/no <-> 1/0 mapping — only when a yes/no WORD is present on either side (so numeric-answer benches
-    # like MathVista, where gold may be a bare '0'/'1', are NOT hijacked by this branch and fall through).
-    if re.match(r"^(yes|no|true|false)\b", p) or re.match(r"^(yes|no|true|false)\b", g):
-        cy, cg = _yesno(p), _yesno(g)
-        if cy is not None and cg is not None:
-            return cy == cg
-    if p == g:
-        return True
-    mp = re.search(r"\b([a-d])\b", p); mg = re.search(r"\b([a-d])\b", g)
-    if mp and mg:
-        return mp.group(1) == mg.group(1)
-    try:
-        return abs(float(re.findall(r"-?\d+\.?\d*", p)[-1]) - float(g)) < 1e-3
-    except Exception:
-        pass
-    return g in p
+    p, g = norm(final_answer(pred)), norm(gold)
+    if not p or not g:
+        return False
+    if qtype in ("yes_no", "yesno", "binary"):
+        labels = {"yes": "1", "true": "1", "no": "0", "false": "0"}
+        return labels.get(p, p) == labels.get(g, g)
+    return p == g

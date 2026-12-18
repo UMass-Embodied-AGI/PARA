@@ -7,12 +7,14 @@ import os
 import sys
 import types
 
+import pytest
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from para import prompts, run_para  # noqa: E402
 from para.backends import Backend  # noqa: E402
+from para.scoring import correct  # noqa: E402
 
 
 class Scripted(Backend):
@@ -66,6 +68,7 @@ def test_sets_union_and_scores(tmp_path, monkeypatch):
     assert s["N"] == 6 and s["n_F"] == 4
     assert (s["P"], s["R"], s["P_and_R"]) == (2, 2, 1)          # P={2,3}, R={4,3}
     assert s["PARA_PH"] == 0.5 and s["PARA_RH"] == 0.5
+    assert s["BI_P"] == 2 / 3
     assert abs(s["BI_R"] - 2 / 3) < 1e-9 and s["RS"] == 0.5
     assert s["per_oracle"]["o:a"]["P"] == 1 and s["per_oracle"]["o:b"]["S"] == 3
 
@@ -91,3 +94,34 @@ def test_instruction_choice():
     assert prompts.instruction({"multiple_choice": True}) == prompts.MC_INSTRUCTION
     assert prompts.instruction({"multiple_choice": False}) == prompts.PLAIN_INSTRUCTION
     assert prompts.instruction({}, "mc") == prompts.MC_INSTRUCTION
+
+
+def test_only_the_final_box_is_scored():
+    assert correct(r"\boxed{B} then \boxed{A}", "A")
+    assert correct(r"\boxed{\frac{1}{2}}", r"\frac{1}{2}")
+    for text in (r"\boxed{wrong answer}", r"\boxed{No, a red car is visible}", r"\boxed{A", "A"):
+        assert not correct(text, "A")
+    assert not correct(r"\boxed{140}", "40")
+    assert correct(r"\boxed{yes}", "1", "yes_no")
+    assert not correct(r"\boxed{yes}", "1", "numeric")
+
+
+def test_bottleneck_indices_use_the_union():
+    scores = run_para._scores({"a", "b"}, {"b"}, 4)
+    assert scores["BI_P"] == 1 and scores["BI_R"] == 0.5
+    assert scores["RS"] == 1 / 3
+
+
+def test_failed_request_is_retried_before_scoring(tmp_path, monkeypatch):
+    models = {"t:target": lambda *_: False, "o:oracle": lambda *_: True}
+    with monkeypatch.context() as m:
+        m.setattr(Scripted, "batch", lambda *args: [None])
+        with pytest.raises(RuntimeError, match="Incomplete responses"):
+            _run(tmp_path, m, models, n=1)
+    assert not list((tmp_path / "out").glob("para.*.json"))
+    result, _ = _run(tmp_path, monkeypatch, models, n=1)
+    assert result["N"] == 1 and result["R"] == 1
+
+
+def test_distinct_oracle_endpoints_do_not_share_cache():
+    assert run_para._tag("openai:m@https://one") != run_para._tag("openai:m@https://two")

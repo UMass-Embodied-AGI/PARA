@@ -1,10 +1,10 @@
-"""PARA prompts (paper Appendix, Table 5). Identical to the strings behind the reported numbers."""
+"""PARA prompts from Appendix A.2."""
 
 # Question-answering instruction for the natively multiple-choice benchmarks (also what the evaluation sends).
 MC_INSTRUCTION = (
     "You FIRST think about the reasoning process as an internal monologue and then provide the final "
     "answer. The reasoning process MUST BE enclosed within <think> </think> tags. The final answer "
-    "MUST BE put in \\boxed{}. For multiple choice questions, put the letter of the correct option "
+    "MUST BE put in \\boxed{}. For multiple-choice questions, put the letter of the correct option "
     "in \\boxed{}, e.g., \\boxed{A}."
 )
 # Question-answering instruction for free-form benchmarks.
@@ -15,7 +15,7 @@ DESCRIBE_INSTRUCTION = (
     "Describe this image in exhaustive detail for someone who cannot see it. "
     "Report every object, text, number, axis label, chart value, spatial relationship, "
     "color, and fine visual detail you can discern. Do NOT answer any question or guess "
-    "what is being asked — only describe what is literally visible."
+    "what is being asked—only describe what is literally visible."
 )
 
 
@@ -31,4 +31,4 @@ def answer_prompt(question, instr):
 
 
 def described_answer_prompt(description, question, instr):
-    return f"Visual description:\n{description}\n\nQuestion: {question}\n{instr}"
+    return f"Visual description: {description}\nQuestion: {question}\n{instr}"

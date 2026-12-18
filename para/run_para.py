@@ -1,27 +1,8 @@
-"""PARA: Perception And Reasoning Attribution of a model's failures on a benchmark.
-
-For target model M on benchmark B, let F be the items M answers incorrectly (n_F = |F|). For each oracle o:
-
-    P_o = { i in F : M answers i correctly given o's question-blind description of the image,
-                     either from the description alone or from the image plus the description }
-    R_o = { i in F : o answers i correctly from M's OWN question-blind description (no image),
-                     counted only if o also answers i correctly from the image (solvability check) }
-
-and over the oracles  P = U_o P_o,  R = U_o R_o:
-
-    PARA_PH = |P| / n_F        PARA_RH = |R| / n_F        BI_R = |R| / |P u R|        RS = |R| / (|P| + |R|)
-
-Usage:
-    python -m para.run_para --items items/mmstar.jsonl --out para_out/mmstar \\
-        --target vllm:Qwen/Qwen3-VL-4B-Instruct \\
-        --oracle anthropic:claude-opus-4-8 --oracle openai:gpt-5.6-luna
-
-Every model call is cached in --out (one JSONL per stage), so an interrupted run resumes where it stopped and
-adding an oracle later only runs the new oracle's calls.
-"""
+"""Run Perception and Reasoning Attribution (PARA) on a benchmark."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -44,6 +25,8 @@ def load_items(path):
             it["id"] = str(it["id"])
             it["_images"] = [os.path.join(root, p) for p in it.get("images", [])]
             items.append(it)
+    if len({it["id"] for it in items}) != len(items):
+        raise ValueError("Expected unique item IDs")
     return items
 
 
@@ -52,7 +35,9 @@ def _images(item):
 
 
 def _tag(spec):
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", spec.split("@")[0])
+    model, _, endpoint = spec.partition("@")
+    tag = re.sub(r"[^A-Za-z0-9._-]+", "_", model)
+    return tag + "-" + hashlib.sha256(endpoint.encode()).hexdigest()[:12] if endpoint else tag
 
 
 class Stage:
@@ -78,16 +63,24 @@ class Stage:
                         continue
                     self.done[it["id"]] = text
                     f.write(json.dumps({"id": it["id"], "text": text}) + "\n")
+            if any(it["id"] not in self.done for it in part):
+                raise RuntimeError(f"Incomplete responses in {self.path}. Rerun to retry missing calls.")
         return self.done
 
 
 def run(args):
     os.makedirs(args.out, exist_ok=True)
     items = load_items(args.items)
+    if len({_tag(o) for o in args.oracle}) != len(args.oracle):
+        raise ValueError("Use distinct oracle model names and endpoints")
     if args.limit:
         items = items[:args.limit]
+    if not items:
+        raise ValueError("No items selected")
     instr = {it["id"]: prompts.instruction(it, args.instruction) for it in items}
-    ok = lambda it, text: text is not None and correct(text, it["answer"], it.get("question_type", ""))  # noqa: E731
+
+    def ok(it, text):
+        return correct(text, it["answer"], it.get("question_type", ""))
 
     target = make_backend(args.target, args.concurrency)
     t = _tag(args.target)
@@ -96,9 +89,8 @@ def run(args):
     base = Stage(args.out, f"base.{t}").run(
         target, items, lambda it: (_images(it), prompts.answer_prompt(it["question"], instr[it["id"]])),
         args.answer_max_tokens)
-    scored = [it for it in items if it["id"] in base]
-    fails = [it for it in scored if not ok(it, base[it["id"]])]
-    print(f"[para] base accuracy {1 - len(fails) / max(len(scored), 1):.3f} on {len(scored)} items; "
+    fails = [it for it in items if not ok(it, base[it["id"]])]
+    print(f"[para] base accuracy {1 - len(fails) / len(items):.3f} on {len(items)} items; "
           f"n_F = {len(fails)}", flush=True)
 
     # 2. the target's own question-blind description (failures only; oracle-independent, computed once)
@@ -111,25 +103,24 @@ def run(args):
         # 3. the oracle's question-blind description
         odesc = Stage(args.out, f"oracle_desc.{o}").run(
             oracle, fails, lambda it: (_images(it), prompts.DESCRIBE_INSTRUCTION), args.desc_max_tokens)
-        have = [it for it in fails if it["id"] in odesc]
 
         def described(it, desc):
             return prompts.described_answer_prompt(desc, it["question"], instr[it["id"]])
 
         # 4. perception: the target answers with the oracle's description, without and with the image
         txt = Stage(args.out, f"text_only.{t}.{o}").run(
-            target, have, lambda it: ([], described(it, odesc[it["id"]])), args.answer_max_tokens)
+            target, fails, lambda it: ([], described(it, odesc[it["id"]])), args.answer_max_tokens)
         imd = Stage(args.out, f"img_desc.{t}.{o}").run(
-            target, have, lambda it: (_images(it), described(it, odesc[it["id"]])), args.answer_max_tokens)
+            target, fails, lambda it: (_images(it), described(it, odesc[it["id"]])), args.answer_max_tokens)
         # 5. reasoning: the oracle answers from the image (solvability), then from the target's description
         oimg = Stage(args.out, f"oracle_img.{o}").run(
             oracle, fails, lambda it: (_images(it), prompts.answer_prompt(it["question"], instr[it["id"]])),
             args.answer_max_tokens)
-        solvable = [it for it in fails if ok(it, oimg.get(it["id"])) and it["id"] in self_desc]
+        solvable = [it for it in fails if ok(it, oimg.get(it["id"]))]
         osd = Stage(args.out, f"oracle_selfdesc.{t}.{o}").run(
             oracle, solvable, lambda it: ([], described(it, self_desc[it["id"]])), args.answer_max_tokens)
 
-        P_o = {it["id"] for it in have if ok(it, txt.get(it["id"])) or ok(it, imd.get(it["id"]))}
+        P_o = {it["id"] for it in fails if ok(it, txt.get(it["id"])) or ok(it, imd.get(it["id"]))}
         S_o = {it["id"] for it in solvable}
         R_o = {it["id"] for it in solvable if ok(it, osd.get(it["id"]))}
         P |= P_o
@@ -139,8 +130,8 @@ def run(args):
             i = it["id"]
             records[i][o] = {"P": int(i in P_o), "S": int(i in S_o), "R": int(i in R_o)}
 
-    summary = {"target": args.target, "oracles": args.oracle, "items": args.items, "N": len(scored),
-               "base_accuracy": 1 - len(fails) / max(len(scored), 1),
+    summary = {"target": args.target, "oracles": args.oracle, "items": args.items, "N": len(items),
+               "base_accuracy": 1 - len(fails) / len(items),
                **_scores(P, R, len(fails)), "per_oracle": per_oracle}
     with open(os.path.join(args.out, f"para.{t}.json"), "w") as f:
         json.dump(summary, f, indent=2)
@@ -156,6 +147,7 @@ def _scores(P, R, n_f):
     return {"n_F": n_f, "P": len(P), "R": len(R), "P_and_R": len(P & R),
             "PARA_PH": len(P) / n_f if n_f else 0.0,
             "PARA_RH": len(R) / n_f if n_f else 0.0,
+            "BI_P": len(P) / u if u else 0.0,
             "BI_R": len(R) / u if u else 0.0,
             "RS": len(R) / (len(P) + len(R)) if (P or R) else 0.0}
 
