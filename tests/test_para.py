@@ -1,7 +1,3 @@
-"""CPU tests for PARA with scripted fake models (no API calls).
-
-    python -m pytest -q tests/test_para.py
-"""
 import json
 import os
 import sys
@@ -12,14 +8,12 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from para import prompts, run_para  # noqa: E402
-from para.backends import Backend  # noqa: E402
-from para.scoring import correct  # noqa: E402
+from para import prompts, run_para
+from para.backends import Backend
+from para.scoring import correct
 
 
 class Scripted(Backend):
-    """Answers \\boxed{<gold>} when rule(item_id, has_image, text) says so, else \\boxed{wrong}."""
-
     def __init__(self, name, rule, log):
         super().__init__(name)
         self.rule, self.log = rule, log
@@ -54,19 +48,19 @@ def _run(tmp_path, monkeypatch, models, n=6):
 def test_sets_union_and_scores(tmp_path, monkeypatch):
     def target(i, img, text):
         if "Visual description" not in text:
-            return i in ("0", "1")                       # base: items 2..5 fail
+            return i in ("0", "1")
         by_a = "by o:a" in text
-        return (i == "2" and by_a and not img) or (i == "3" and not by_a and img)   # P_a={2}, P_b={3}
+        return (i == "2" and by_a and not img) or (i == "3" and not by_a and img)
 
     def oracle_a(i, img, text):
-        return img or i == "4"                          # solvable everywhere; from self-desc only item 4
+        return img or i == "4"
 
     def oracle_b(i, img, text):
-        return (img and i != "5") or (not img and i in ("3", "5"))   # 5 unsolvable -> excluded from R
+        return (img and i != "5") or (not img and i in ("3", "5"))
 
     s, _ = _run(tmp_path, monkeypatch, {"t:target": target, "o:a": oracle_a, "o:b": oracle_b})
     assert s["N"] == 6 and s["n_F"] == 4
-    assert (s["P"], s["R"], s["P_and_R"]) == (2, 2, 1)          # P={2,3}, R={4,3}
+    assert (s["P"], s["R"], s["P_and_R"]) == (2, 2, 1)
     assert s["PARA_PH"] == 0.5 and s["PARA_RH"] == 0.5
     assert s["BI_P"] == 2 / 3
     assert abs(s["BI_R"] - 2 / 3) < 1e-9 and s["RS"] == 0.5
@@ -77,9 +71,9 @@ def test_prompts_and_failure_only_calls(tmp_path, monkeypatch):
     s, log = _run(tmp_path, monkeypatch, {"t:target": lambda i, img, t: i == "0", "o:a": lambda i, img, t: False}, n=3)
     target_calls = [c for c in log if c[0] == "t:target" and c[1] != "describe"]
     described = [c for c in target_calls if c[3]]
-    assert {c[1] for c in described} == {"1", "2"}            # description conditions only on failures
-    assert {(c[2]) for c in described} == {True, False}       # both text-only and image+description
-    assert not [c for c in log if c[0] == "o:a" and len(c) == 4 and c[3]]   # never solvable -> no self-desc call
+    assert {c[1] for c in described} == {"1", "2"}
+    assert {(c[2]) for c in described} == {True, False}
+    assert not [c for c in log if c[0] == "o:a" and len(c) == 4 and c[3]]
     assert s["R"] == 0 and s["n_F"] == 2
 
 

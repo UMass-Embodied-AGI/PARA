@@ -1,19 +1,3 @@
-"""Model backends for PARA. Every model (the target and each oracle) is addressed by one spec string:
-
-    openai:<model>[@<base_url>]   any OpenAI-compatible chat endpoint (OpenAI, a `vllm serve` server, ...)
-    anthropic:<model>             Anthropic Messages API
-    bedrock:<model_id>            AWS Bedrock Converse API (region from AWS_REGION, default us-west-2)
-    vllm:<hf_model_path>          local offline vLLM engine (greedy decoding)
-
-e.g. `openai:gpt-5.6-luna`, `anthropic:claude-opus-4-8`, `bedrock:us.anthropic.claude-opus-4-8`,
-`openai:Qwen/Qwen3-VL-4B-Instruct@http://localhost:8000/v1`, `vllm:Qwen/Qwen3-VL-4B-Instruct`.
-
-Credentials come from the environment: OPENAI_API_KEY, ANTHROPIC_API_KEY, or the usual AWS credential chain.
-
-To add another provider, subclass `Backend` and implement `_one(images, text, max_tokens)`, or override `batch`.
-A request is (images, text): a list of PIL images (possibly empty) followed by the text, in one user turn.
-API models run with their default sampling (no temperature is sent); local models decode greedily.
-"""
 from __future__ import annotations
 
 import base64
@@ -22,11 +6,10 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-_MAX_IMAGE_BYTES = 5 * 1024 * 1024    # per-image request limit of the Anthropic and Bedrock APIs
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
 def _encode(img, limit=_MAX_IMAGE_BYTES):
-    """PNG bytes, or a progressively downscaled JPEG when the PNG exceeds the per-image limit."""
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     data, fmt = buf.getvalue(), "png"
@@ -54,14 +37,13 @@ class Backend:
         for attempt in range(self.retries + 1):
             try:
                 return self._one(req[0], req[1], max_tokens)
-            except Exception as e:  # noqa: BLE001 - network / throttling errors are retried, then recorded
+            except Exception as e:
                 if attempt == self.retries:
                     print(f"[para] {self.model}: request failed ({str(e)[:160]})", flush=True)
                     return None
                 time.sleep(2 ** attempt)
 
     def batch(self, requests, max_tokens):
-        """requests: list of (images, text). Returns a list of strings (None for a failed request)."""
         with ThreadPoolExecutor(self.concurrency) as pool:
             return list(pool.map(lambda r: self._call(r, max_tokens), requests))
 
@@ -109,21 +91,19 @@ class BedrockBackend(Backend):
         self.client = boto3.client("bedrock-runtime", region_name=os.environ.get("AWS_REGION", "us-west-2"))
 
     def _one(self, images, text, max_tokens):
-        content = [{"text": text}]          # text first, then the images (as in the reported runs)
+        content = [{"text": text}]
         for im in images:
             data, fmt = _encode(im)
             content.append({"image": {"format": fmt, "source": {"bytes": data}}})
         resp = self.client.converse(modelId=self.model, messages=[{"role": "user", "content": content}],
                                     inferenceConfig={"maxTokens": max_tokens})
-        for blk in resp["output"]["message"]["content"]:      # skip reasoning blocks, return the text block
+        for blk in resp["output"]["message"]["content"]:
             if "text" in blk:
                 return blk["text"].strip()
         return ""
 
 
 class VLLMBackend(Backend):
-    """Local offline vLLM engine; the whole batch goes to the engine in one call, greedy decoding."""
-
     def __init__(self, model, max_model_len=32768, max_pixels=1003520, **kw):
         super().__init__(model, **kw)
         from vllm import LLM

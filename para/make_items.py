@@ -1,21 +1,10 @@
-"""Build a PARA items file from a Hugging Face dataset.
-
-    python -m para.make_items --dataset Lin-Chen/MMStar --split val \\
-        --question question --answer answer --image image --multiple_choice --n 200 --out items/mmstar
-
-Writes <out>/items.jsonl and the images next to it. Items are picked with a fixed stride (every
-len(dataset) // n-th item), so the same items come out on every run. Items without an image are skipped.
-For benchmarks whose question must be assembled from several fields (options, hints), write the
-items file yourself in the same format:
-    {"id": "0", "question": "...", "answer": "B", "images": ["img_0_0.png"], "multiple_choice": true}
-"""
 import argparse
 import json
 import os
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--config", default=None)
     ap.add_argument("--split", required=True)

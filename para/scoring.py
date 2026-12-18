@@ -1,5 +1,3 @@
-"""Normalized exact match on the final boxed answer."""
-
 import re
 
 
@@ -8,7 +6,6 @@ def norm(value):
 
 
 def final_answer(text):
-    """Read the last box, including braces inside LaTeX expressions."""
     boxes = list(re.finditer(r"\\boxed\s*\{", text))
     if not boxes:
         return ""

@@ -1,4 +1,3 @@
-"""Run Perception and Reasoning Attribution (PARA) on a benchmark."""
 from __future__ import annotations
 
 import argparse
@@ -15,8 +14,6 @@ from .scoring import correct
 
 
 def load_items(path):
-    """items JSONL: {"id", "question", "answer", "images": [paths], "multiple_choice": bool, "question_type"?}.
-    Image paths are relative to the JSONL file."""
     root = os.path.dirname(os.path.abspath(path))
     items = []
     for line in open(path):
@@ -41,8 +38,6 @@ def _tag(spec):
 
 
 class Stage:
-    """One cached set of model calls: {item id -> generated text}."""
-
     def __init__(self, out_dir, name):
         self.path = os.path.join(out_dir, f"{name}.jsonl")
         self.done = {}
@@ -59,7 +54,7 @@ class Stage:
             outs = backend.batch([make_request(it) for it in part], max_tokens)
             with open(self.path, "a") as f:
                 for it, text in zip(part, outs):
-                    if text is None:          # failed request: not cached, retried on the next run
+                    if text is None:
                         continue
                     self.done[it["id"]] = text
                     f.write(json.dumps({"id": it["id"], "text": text}) + "\n")
@@ -85,7 +80,6 @@ def run(args):
     target = make_backend(args.target, args.concurrency)
     t = _tag(args.target)
 
-    # 1. base: the target answers from the image(s)
     base = Stage(args.out, f"base.{t}").run(
         target, items, lambda it: (_images(it), prompts.answer_prompt(it["question"], instr[it["id"]])),
         args.answer_max_tokens)
@@ -93,26 +87,22 @@ def run(args):
     print(f"[para] base accuracy {1 - len(fails) / len(items):.3f} on {len(items)} items; "
           f"n_F = {len(fails)}", flush=True)
 
-    # 2. the target's own question-blind description (failures only; oracle-independent, computed once)
     self_desc = Stage(args.out, f"self_desc.{t}").run(
         target, fails, lambda it: (_images(it), prompts.DESCRIBE_INSTRUCTION), args.desc_max_tokens)
 
     P, R, per_oracle, records = set(), set(), {}, {it["id"]: {"id": it["id"]} for it in fails}
     for spec in args.oracle:
         oracle, o = make_backend(spec, args.concurrency), _tag(spec)
-        # 3. the oracle's question-blind description
         odesc = Stage(args.out, f"oracle_desc.{o}").run(
             oracle, fails, lambda it: (_images(it), prompts.DESCRIBE_INSTRUCTION), args.desc_max_tokens)
 
         def described(it, desc):
             return prompts.described_answer_prompt(desc, it["question"], instr[it["id"]])
 
-        # 4. perception: the target answers with the oracle's description, without and with the image
         txt = Stage(args.out, f"text_only.{t}.{o}").run(
             target, fails, lambda it: ([], described(it, odesc[it["id"]])), args.answer_max_tokens)
         imd = Stage(args.out, f"img_desc.{t}.{o}").run(
             target, fails, lambda it: (_images(it), described(it, odesc[it["id"]])), args.answer_max_tokens)
-        # 5. reasoning: the oracle answers from the image (solvability), then from the target's description
         oimg = Stage(args.out, f"oracle_img.{o}").run(
             oracle, fails, lambda it: (_images(it), prompts.answer_prompt(it["question"], instr[it["id"]])),
             args.answer_max_tokens)
@@ -153,7 +143,7 @@ def _scores(P, R, n_f):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser()
     ap.add_argument("--items", required=True, help="items JSONL (see README.md#para)")
     ap.add_argument("--out", required=True, help="output / cache directory for this benchmark")
     ap.add_argument("--target", required=True, help="model under diagnosis, e.g. vllm:Qwen/Qwen3-VL-4B-Instruct")
