@@ -43,6 +43,7 @@ group to guide the visual attention of weaker rollouts.
 - [Installation](#installation)
 - [Evaluation](#evaluation) · [Input format and model backends](./para/README.md)
 - [Interpreting the results](#interpreting-the-results) · [Scoring](./para/scoring.py)
+- [GRAD](#grad) · [PyTorch implementation](./grad.py)
 - [Citation](#citation) · [License](#license)
 
 ## Installation
@@ -117,6 +118,35 @@ sees the question.
 On MME, stronger reasoning recovers 70% of Qwen3-VL-2B's errors and better visual information
 recovers 55%. For Gemma-3-27B, the pattern reverses (51% and 79%, respectively). The two
 percentages can sum to more than 100% because both interventions can recover the same error.
+
+## GRAD
+
+[grad.py](./grad.py) implements the attention objective in Section 5 with PyTorch.
+It takes tensors from a GRPO trainer. The trainer supplies rollouts, rewards, advantages,
+and the policy loss.
+
+1. For each rollout, pass last-layer response queries and image keys to `visual_attention`.
+   Use tensors shaped `[heads, tokens, head_dim]` after rotary embeddings and key-head expansion.
+   Exclude padding. The function normalizes over image keys per head, then averages over heads
+   and response tokens.
+2. Stack the distributions as `[prompts, siblings, visual_tokens]`. Keep each prompt's complete
+   group together. Siblings must share the same visual layout. Use zero padding across prompts.
+3. Supply the old policy's attention as `old` and the current policy's differentiable attention
+   as `current`. Rewards, GRPO advantages, and response lengths each have shape `[prompts, siblings]`.
+
+```python
+from grad import grad_loss
+
+loss = grpo_loss + grad_loss(current, old, rewards, advantages, lengths)
+```
+
+The highest-reward valid sibling supplies the detached target. The shortest response wins a tie.
+The loss averages advantage-weighted Jensen–Shannon divergence over valid negative-advantage
+students, with a default coefficient of 1 in the example above. For distributed training, select
+targets before splitting groups and normalize the summed loss by the global student count.
+
+Run the [CPU tests](./tests/test_grad.py) with `python -m pytest -q tests/test_grad.py` after
+installing PyTorch and pytest.
 
 ## Citation
 
