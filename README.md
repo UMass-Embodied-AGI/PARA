@@ -2,18 +2,12 @@
 
 # Perception or Reasoning? Diagnosing and Tackling Reinforcement Learning Bottlenecks in VLMs
 
-[Zeyuan Yang](https://miicheyang.github.io/)<sup>*</sup>,
-Zhuohao Chen<sup>*</sup>,
-[Jiaben Chen](https://jiabenchen.github.io/),
-Yao Zhang,
-[Maohao Shen](https://maohaos2.github.io/Maohao/),
-[Chuang Gan](https://people.csail.mit.edu/ganchuang/)
+Zeyuan Yang<sup>*</sup>, Zhuohao Chen<sup>*</sup>, Jiaben Chen, Yao Zhang, Maohao Shen, Chuang Gan
 
 **ICLR 2027** · <sup>*</sup> Equal contribution
 
 [![Paper PDF](https://img.shields.io/badge/Paper-PDF-red?style=flat&logo=arXiv&logoColor=white)](https://arxiv.org/pdf/2610.21380)
 [![arXiv](https://img.shields.io/badge/arXiv-2610.21380-B31B1B?style=flat)](https://arxiv.org/abs/2610.21380)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat)](./LICENSE)
 
 </div>
 
@@ -39,10 +33,10 @@ python -m pip install torch vllm openai
 
 ## PARA
 
-[Perception and Reasoning Attribution](./para/run_para.py) measures how often better visual
+**Perception and Reasoning Attribution (PARA)** measures how often better visual
 information or stronger reasoning helps a model correct its errors.
 
-Prepare 200 questions from [MMStar](https://huggingface.co/datasets/Lin-Chen/MMStar).
+Prepare 200 questions from MMStar.
 
 ```shell
 python -m para.make_items \
@@ -51,35 +45,59 @@ python -m para.make_items \
     --multiple_choice --n 200 --out items/mmstar
 ```
 
-Set `OPENAI_API_KEY` and `ORACLE_MODEL` to your API key and a vision model ID. Run PARA
-with [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) as the target.
+This example evaluates Qwen3-VL-4B-Instruct locally and uses GPT-5.4 mini as the reference model.
+Set `OPENAI_API_KEY` to your OpenAI API key before running the command.
 
 ```shell
 python -m para.run_para \
     --items items/mmstar/items.jsonl \
     --target vllm:Qwen/Qwen3-VL-4B-Instruct \
-    --oracle "openai:${ORACLE_MODEL:?Set ORACLE_MODEL first}" \
+    --oracle openai:gpt-5.4-mini \
     --out para_out/mmstar
 ```
 
-Repeat `--oracle` to combine reference models. The output directory contains scores,
-per-question results, and cached responses. Use a new directory for each evaluation setup.
+In `openai:gpt-5.4-mini`, `openai` selects the provider and `gpt-5.4-mini` selects the model.
+Replace the model name to use another OpenAI vision model. Repeat `--oracle` to use multiple references.
+
+Scores, per-question results, and cached responses are saved in `para_out/mmstar/`.
+Use a new output directory when changing the evaluation setup.
 
 ## GRAD
 
-[Group-Relative Attention Distillation](./grad.py) adds an attention loss to a GRPO trainer.
+**Group-Relative Attention Distillation (GRAD)** adds an attention loss to GRPO.
+The PyTorch implementation is in [`grad.py`](./grad.py).
 The highest-reward sibling supplies the attention target. The shortest response wins a tie.
 
 Use `visual_attention(response_q, visual_k)` for each rollout's last-layer response queries
 and image keys. Exclude padding and keep each prompt's rollout group together.
+Both `current` and `old` have shape `[prompts, rollouts, visual tokens]`.
+Rewards, advantages, and response lengths have shape `[prompts, rollouts]`.
 
 ```python
 from grad import grad_loss
 
-# current, old: [prompts, rollouts, visual tokens]
-# rewards, advantages, lengths: [prompts, rollouts]
 loss = grpo_loss + grad_loss(current, old, rewards, advantages, lengths)
 ```
 
 The loss updates only valid rollouts with negative advantages. It uses the current policy's
 attention for students and detached old-policy attention for targets.
+
+## Citation
+
+If you use PARA or GRAD in your research, please cite our paper.
+
+```bibtex
+@inproceedings{yang2027perception,
+  title     = {Perception or Reasoning? Diagnosing and Tackling Reinforcement Learning Bottlenecks in {VLMs}},
+  author    = {Yang, Zeyuan and Chen, Zhuohao and Chen, Jiaben and Zhang, Yao and Shen, Maohao and Gan, Chuang},
+  booktitle = {International Conference on Learning Representations},
+  year      = {2027},
+  url       = {https://arxiv.org/abs/2610.21380}
+}
+```
+
+## License
+
+The PARA and GRAD code in this repository is licensed under the **Apache License, Version 2.0**
+(Apache-2.0). See [LICENSE](./LICENSE) for the full terms. Third-party models and datasets
+are subject to their respective licenses.
