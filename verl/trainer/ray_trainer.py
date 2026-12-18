@@ -583,6 +583,11 @@ class RayPPOTrainer:
                         lam=self.config.algorithm.lam,
                     )
 
+                if self.config.worker.actor.grad_enable:
+                    from grad.loss import attach_targets
+
+                    attach_targets(batch)
+
                 if self.use_critic:
                     with timer("update_critic", timing_raw):
                         critic_output = self.critic_wg.update_critic(batch)

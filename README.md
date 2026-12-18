@@ -20,15 +20,23 @@ Zeyuan Yang<sup>*</sup>, Zhuohao Chen<sup>*</sup>, Jiaben Chen, Yao Zhang, Maoha
 ```shell
 git clone https://github.com/UMass-Embodied-AGI/PARA.git
 cd PARA
+```
+
+For PARA, install the evaluation tools and the backends used in the example.
+
+```shell
 conda create -n para python=3.11 -y
 conda activate para
 python -m pip install -r requirements.txt
+python -m pip install torch vllm openai
 ```
 
-GRAD uses PyTorch. The PARA example below uses vLLM on a GPU and an OpenAI vision model.
+For GRAD, use a separate Linux environment with CUDA 12.8.
 
 ```shell
-python -m pip install torch vllm openai
+conda create -n grad python=3.12 -y
+conda activate grad
+bash grad/install.sh
 ```
 
 ## PARA
@@ -64,23 +72,30 @@ Use a new output directory when changing the evaluation setup.
 
 ## GRAD
 
-**Group-Relative Attention Distillation (GRAD)** adds an attention loss to GRPO.
-The PyTorch implementation is in [`grad.py`](./grad.py).
-The highest-reward sibling supplies the attention target. The shortest response wins a tie.
+**Group-Relative Attention Distillation (GRAD)** adds a visual attention loss to GRPO.
+Within each prompt group, the highest-reward valid rollout teaches the rollouts with
+negative advantages. The shortest response breaks ties.
 
-Use `visual_attention(response_q, visual_k)` for each rollout's last-layer response queries
-and image keys. Exclude padding and keep each prompt's rollout group together.
-Both `current` and `old` have shape `[prompts, rollouts, visual tokens]`.
-Rewards, advantages, and response lengths have shape `[prompts, rollouts]`.
+The training code builds on Vision-SR1, EasyR1 and veRL. The [GRAD implementation](./grad)
+contains the attention hook, loss and training configuration.
 
-```python
-from grad import grad_loss
+Train Qwen3-VL-4B-Instruct on Vision-SR1-47K with four GPUs.
 
-loss = grpo_loss + grad_loss(current, old, rewards, advantages, lengths)
+```shell
+bash grad/train.sh
 ```
 
-The loss updates only valid rollouts with negative advantages. It uses the current policy's
-attention for students and detached old-policy attention for targets.
+For Qwen3-VL-2B-Instruct, use the same settings with a separate checkpoint directory.
+
+```shell
+bash grad/train.sh \
+    worker.actor.model.model_path=Qwen/Qwen3-VL-2B-Instruct \
+    trainer.experiment_name=grad_qwen3vl2b
+```
+
+The default recipe uses 128 prompts per optimizer batch, eight rollouts per prompt and
+a GRAD coefficient of 1.0. Checkpoints are saved in `saves/<experiment_name>/` every
+15 steps through step 270.
 
 ## Citation
 
@@ -99,5 +114,5 @@ If you use PARA or GRAD in your research, please cite our paper.
 ## License
 
 The PARA and GRAD code in this repository is licensed under the **Apache License, Version 2.0**
-(Apache-2.0). See [LICENSE](./LICENSE) for the full terms. Third-party models and datasets
-are subject to their respective licenses.
+(Apache-2.0). See [LICENSE](./LICENSE) for the full terms and `NOTICE` for upstream credits.
+Third-party models and datasets are subject to their respective licenses.

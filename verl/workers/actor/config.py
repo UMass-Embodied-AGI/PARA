@@ -94,6 +94,8 @@ class ActorConfig:
     use_torch_compile: bool = True
     tau_positive: float = 1.0
     tau_negative: float = 1.05
+    grad_enable: bool = False
+    grad_coef: float = 1.0
     model: ModelConfig = field(default_factory=ModelConfig)
     optim: OptimConfig = field(default_factory=OptimConfig)
     fsdp: FSDPConfig = field(default_factory=FSDPConfig)

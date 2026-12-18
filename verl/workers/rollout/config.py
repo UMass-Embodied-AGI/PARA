@@ -16,6 +16,7 @@ class RolloutConfig:
     ignore_eos: bool = False
     enforce_eager: bool = False
     enable_chunked_prefill: bool = False
+    enable_prefix_caching: bool = False
     tensor_parallel_size: int = 2
     max_model_len: Optional[int] = None
     max_num_batched_tokens: int = 8192

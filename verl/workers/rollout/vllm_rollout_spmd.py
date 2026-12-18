@@ -96,6 +96,8 @@ class vLLMRollout(BaseRollout):
             engine_kwargs["disable_mm_preprocessor_cache"] = True
             if config.limit_images:
                 engine_kwargs["limit_mm_per_prompt"] = {"image": config.limit_images}
+        if not config.enable_prefix_caching:
+            engine_kwargs["enable_prefix_caching"] = False
 
         VLLMHijack.hijack()
 

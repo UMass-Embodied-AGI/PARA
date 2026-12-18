@@ -7,3 +7,12 @@ __pycache__/
 .DS_Store
 items/
 para_out/
+*.egg-info/
+*.pt
+*.safetensors
+.ruff_cache/
+checkpoints/
+saves/
+outputs/
+wandb/
+tensorboard_log/

@@ -1,3 +1,4 @@
+import os
 from contextlib import nullcontext
 from typing import Literal, Optional, Union, cast
 
@@ -63,7 +64,16 @@ class FSDPWorker(Worker):
         self._cache = {}
 
         if not dist.is_initialized():
-            dist.init_process_group(backend="nccl")
+            local_rank = int(os.environ.get("LOCAL_RANK", os.environ.get("RAY_LOCAL_RANK", "0")))
+            device = None
+            if torch.cuda.is_available():
+                device = torch.device(f"cuda:{local_rank % torch.cuda.device_count()}")
+                torch.cuda.set_device(device)
+            dist.init_process_group(backend="nccl", device_id=device)
+
+        from transformers import set_seed
+
+        set_seed(self.config.rollout.seed)
 
         torch.backends.cuda.matmul.allow_tf32 = False
         torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
@@ -381,6 +391,7 @@ class FSDPWorker(Worker):
             inference_engine=self.rollout.inference_engine,
             device_mesh=rollout_device_mesh,
             use_param_offload=self._use_param_offload,
+            seed=self.config.rollout.seed,
         )
         print_gpu_memory_usage("After vllm init")
 
@@ -617,8 +628,15 @@ class FSDPWorker(Worker):
         with self.ulysses_sharding_manager:
             data = self.ulysses_sharding_manager.preprocess_data(data)
             output = self.actor.compute_log_prob(data=data)
+            non_tensors = {}
+            rollout_attn = getattr(self.actor, "_rollout_attn_cache", None)
+            if rollout_attn is not None and len(rollout_attn) == output.size(0):
+                non_tensors["rollout_attn"] = rollout_attn
+                self.actor._rollout_attn_cache = None
             output = DataProto.from_dict(
-                tensors={"old_log_probs": output}, meta_info={"temperature": self.config.rollout.temperature}
+                tensors={"old_log_probs": output},
+                non_tensors=non_tensors or None,
+                meta_info={"temperature": self.config.rollout.temperature},
             )
             output = self.ulysses_sharding_manager.postprocess_data(output)
 

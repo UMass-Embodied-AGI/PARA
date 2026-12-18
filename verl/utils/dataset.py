@@ -142,7 +142,8 @@ class RLHFDataset(Dataset):
 
         if self.image_key in example:
             if "<image>" not in prompt_str:
-                prompt_str = prompt_str + "<image>"
+                prompt_str = "<image>\n\n" + prompt_str
+
             content_list = []
             for i, content in enumerate(prompt_str.split("<image>")):
                 if i != 0:

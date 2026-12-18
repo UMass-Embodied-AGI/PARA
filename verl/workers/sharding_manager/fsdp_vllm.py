@@ -34,6 +34,7 @@ class FSDPVLLMShardingManager(BaseShardingManager):
         inference_engine: LLM,
         device_mesh: DeviceMesh,
         use_param_offload: bool,
+        seed: int = 2026,
     ):
         self.module = module
         self.inference_engine = inference_engine
@@ -51,7 +52,7 @@ class FSDPVLLMShardingManager(BaseShardingManager):
 
         self.torch_random_states = torch.cuda.get_rng_state()
         gen_dp_rank = self.device_mesh["dp"].get_local_rank()
-        torch.cuda.manual_seed(gen_dp_rank + 1000)
+        torch.cuda.manual_seed(seed + gen_dp_rank)
         self.gen_random_states = torch.cuda.get_rng_state()
         torch.cuda.set_rng_state(self.torch_random_states)
 

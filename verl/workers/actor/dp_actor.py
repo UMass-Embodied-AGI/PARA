@@ -1,13 +1,18 @@
 import os
 from collections import defaultdict
+from itertools import chain
 from typing import Any, Optional
 
+import numpy as np
 import torch
 import torch.distributed as dist
 from einops import rearrange
 from ray.experimental.tqdm_ray import tqdm
 from torch import nn
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+
+from grad import attention
+from grad.loss import pool, student_count, student_loss
 
 from ...protocol import DataProto, batch_collate
 from ...trainer.core_algos import average_loss, compute_kl, compute_policy_loss
@@ -40,12 +45,20 @@ class DataParallelPPOActor(BasePPOActor):
         self.world_size = int(os.getenv("WORLD_SIZE", "1"))
         self.actor_module = actor_module
         self.actor_optimizer = actor_optimizer
+        self._rollout_attn_cache = None
+        self._grad_enabled = actor_optimizer is not None and getattr(config, "grad_enable", False)
+        if self._grad_enabled and (not config.padding_free or config.ulysses_size != 1):
+            raise ValueError("GRAD requires padding_free=true and ulysses_size=1")
+        if self._grad_enabled:
+            attention.install(actor_module)
         if config.use_torch_compile:
             self.log_probs_from_logits = torch.compile(VF.log_probs_from_logits, dynamic=True)
         else:
             self.log_probs_from_logits = VF.log_probs_from_logits
 
-    def _forward_micro_batch(self, micro_batch: dict[str, torch.Tensor], temperature: float) -> torch.Tensor:
+    def _forward_micro_batch(
+        self, micro_batch: dict[str, torch.Tensor], temperature: float, capture_attn: bool = False
+    ) -> torch.Tensor:
         input_ids = micro_batch["input_ids"]
         batch_size, seqlen = input_ids.shape
         attention_mask = micro_batch["attention_mask"]
@@ -63,7 +76,9 @@ class DataParallelPPOActor(BasePPOActor):
             multi_modal_inputs = {}
 
         if self.config.padding_free:
-            input_ids_rmpad, indices, *_ = unpad_input(input_ids.unsqueeze(-1), attention_mask)
+            input_ids_rmpad, indices, cu_seqlens, *_ = unpad_input(
+                input_ids.unsqueeze(-1), attention_mask
+            )
             input_ids_rmpad = input_ids_rmpad.transpose(0, 1)
 
             if position_ids.dim() == 3:
@@ -88,6 +103,11 @@ class DataParallelPPOActor(BasePPOActor):
                 )
 
             input_ids_rmpad_rolled = input_ids_rmpad_rolled.squeeze(0)
+
+            if capture_attn:
+                resp_mask = indices % seqlen >= seqlen - response_length
+                image_mask = (input_ids_rmpad[0] == self.actor_module.config.image_token_id) & ~resp_mask
+                attention.set_capture_context(image_mask, resp_mask, cu_seqlens)
 
             output = self.actor_module(
                 input_ids=input_ids_rmpad,
@@ -152,18 +172,42 @@ class DataParallelPPOActor(BasePPOActor):
             micro_batches = data.split(self.config.micro_batch_size_per_device_for_experience)
 
         log_probs_lst = []
+        capture = self._grad_enabled
+        self._rollout_attn_cache = None
+        rollout_attn = []
         if self.rank == 0:
             micro_batches = tqdm(micro_batches, desc="Compute log probs", position=1)
 
         for micro_batch in micro_batches:
             model_inputs = {**micro_batch.batch, **micro_batch.non_tensor_batch}
-            log_probs = self._forward_micro_batch(model_inputs, temperature=temperature)
+            log_probs = self._forward_micro_batch(model_inputs, temperature=temperature, capture_attn=capture)
             log_probs_lst.append(log_probs)
+            if capture:
+                captured = attention.get_captured()
+                if captured is None or len(captured) != len(micro_batch):
+                    raise RuntimeError("Old-policy attention capture is incomplete")
+                attention.clear_capture_context()
+
+                rollout_attn.extend(
+                    None if a is None else pool(a).detach().float().cpu().numpy() for a in captured
+                )
 
         log_probs = torch.concat(log_probs_lst, dim=0)
 
         if self.config.dynamic_batching:
             log_probs = restore_dynamic_batch(log_probs, batch_idx_list)
+
+        if capture and rollout_attn:
+            arr = np.empty(len(rollout_attn), dtype=object)
+            for i, a in enumerate(rollout_attn):
+                arr[i] = a
+            if self.config.dynamic_batching:
+                order = list(chain.from_iterable(batch_idx_list))
+                inv = np.empty(len(order), dtype=object)
+                for pos, orig in enumerate(order):
+                    inv[orig] = arr[pos]
+                arr = inv
+            self._rollout_attn_cache = arr
 
         return log_probs
 
@@ -174,6 +218,11 @@ class DataParallelPPOActor(BasePPOActor):
         select_keys = ["input_ids", "attention_mask", "position_ids", "responses", "response_mask"]
         select_keys.extend(["old_log_probs", "ref_log_probs", "advantages"])
         non_tensor_select_keys = ["multi_modal_inputs"]
+        use_grad = self._grad_enabled
+        if use_grad:
+            if "grad_target" not in data.non_tensor_batch:
+                raise ValueError("Resolve GRAD targets on the driver before worker dispatch")
+            non_tensor_select_keys.append("grad_target")
 
         mini_batches = data.select(select_keys, non_tensor_select_keys).split(self.config.global_batch_size_per_device)
 
@@ -183,9 +232,14 @@ class DataParallelPPOActor(BasePPOActor):
                 mini_batches = tqdm(mini_batches, desc="Train mini-batches", position=1)
 
             for mini_batch in mini_batches:
+                mini_grad_loss = 0.0
                 total_response_tokens = torch.sum(mini_batch.batch["response_mask"])
                 dist.all_reduce(total_response_tokens, op=dist.ReduceOp.SUM)
-
+                if use_grad:
+                    total_students = total_response_tokens.new_tensor(
+                        student_count(mini_batch.batch["advantages"], mini_batch.non_tensor_batch["grad_target"])
+                    )
+                    dist.all_reduce(total_students, op=dist.ReduceOp.SUM)
                 if self.config.dynamic_batching:
                     max_input_len = mini_batch.batch["input_ids"].size(-1)
                     max_token_len = self.config.micro_batch_size_per_device_for_update * max_input_len
@@ -202,8 +256,7 @@ class DataParallelPPOActor(BasePPOActor):
                     old_log_probs = model_inputs["old_log_probs"]
                     advantages = model_inputs["advantages"]
 
-                    log_probs = self._forward_micro_batch(model_inputs, temperature=temperature)
-
+                    log_probs = self._forward_micro_batch(model_inputs, temperature=temperature, capture_attn=use_grad)
                     pg_loss, pg_metrics = compute_policy_loss(
                         old_log_probs=old_log_probs,
                         log_probs=log_probs,
@@ -232,12 +285,23 @@ class DataParallelPPOActor(BasePPOActor):
                         loss = pg_loss
 
                     loss = loss * torch.sum(response_mask) * self.world_size / total_response_tokens
+
+                    if use_grad:
+                        grad_term, count = student_loss(attention.get_captured(), advantages, model_inputs["grad_target"])
+                        grad_term = grad_term * count * self.world_size / total_students.clamp_min(1)
+                        loss = loss + self.config.grad_coef * grad_term
+                        mini_grad_loss += grad_term.detach().item()
+
                     loss.backward()
+                    if use_grad:
+                        attention.clear_capture_context()
 
                     batch_metrics = {f"actor/{k}": v for k, v in pg_metrics.items()}
                     batch_metrics["actor/pg_loss"] = pg_loss.detach().item()
                     append_to_dict(metrics, batch_metrics)
 
+                if use_grad:
+                    append_to_dict(metrics, {"actor/grad_loss": mini_grad_loss})
                 grad_norm = self._optimizer_step()
                 append_to_dict(metrics, {"actor/grad_norm": grad_norm.detach().item()})
 
