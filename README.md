@@ -103,4 +103,4 @@ a GRAD coefficient of 1.0.
 
 ## License
 
-Licensed under Apache-2.0. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+Licensed under Apache-2.0. See [LICENSE](./LICENSE).
