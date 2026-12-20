@@ -86,9 +86,6 @@ bash grad/train.sh \
     trainer.experiment_name=grad_qwen3vl2b
 ```
 
-The default recipe uses 128 prompts per optimizer batch, eight rollouts per prompt and
-a GRAD coefficient of 1.0.
-
 ## Citation
 
 ```bibtex
