@@ -44,31 +44,27 @@ bash grad/install.sh
 **Perception and Reasoning Attribution (PARA)** measures how often better visual
 information or stronger reasoning helps a model correct its errors.
 
-Prepare 200 questions from MMStar.
+Prepare `N` questions from MMStar. Replace `N` with the desired sample size.
 
 ```shell
 python -m para.make_items \
     --dataset Lin-Chen/MMStar --config val --split val \
     --question question --answer answer --image image \
-    --multiple_choice --n 200 --out items/mmstar
+    --multiple_choice --n N --out items/mmstar
 ```
 
-This example evaluates Qwen3-VL-4B-Instruct locally and uses GPT-5.4 mini as the reference model.
-Set `OPENAI_API_KEY` to your OpenAI API key before running the command.
+This example evaluates Qwen3-VL-4B-Instruct locally with GPT-6 Astra as the reference model.
+Set `OPENAI_API_KEY` before running it.
 
 ```shell
 python -m para.run_para \
     --items items/mmstar/items.jsonl \
     --target vllm:Qwen/Qwen3-VL-4B-Instruct \
-    --oracle openai:gpt-5.4-mini \
+    --oracle openai:gpt-6-astra \
     --out para_out/mmstar
 ```
 
-In `openai:gpt-5.4-mini`, `openai` selects the provider and `gpt-5.4-mini` selects the model.
-Replace the model name to use another OpenAI vision model. Repeat `--oracle` to use multiple references.
-
-Scores, per-question results, and cached responses are saved in `para_out/mmstar/`.
-Use a new output directory when changing the evaluation setup.
+Replace the `--oracle` model name to use a different reference model.
 
 ## GRAD
 
@@ -91,12 +87,9 @@ bash grad/train.sh \
 ```
 
 The default recipe uses 128 prompts per optimizer batch, eight rollouts per prompt and
-a GRAD coefficient of 1.0. Checkpoints are saved in `saves/<experiment_name>/` every
-15 steps through step 270.
+a GRAD coefficient of 1.0.
 
 ## Citation
-
-If you use PARA or GRAD in your research, please cite our paper.
 
 ```bibtex
 @inproceedings{yang2027perception,
@@ -110,6 +103,4 @@ If you use PARA or GRAD in your research, please cite our paper.
 
 ## License
 
-The PARA and GRAD code in this repository is licensed under the **Apache License, Version 2.0**
-(Apache-2.0). See [LICENSE](./LICENSE) for the full terms and `NOTICE` for upstream credits.
-Third-party models and datasets are subject to their respective licenses.
+Licensed under Apache-2.0. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
