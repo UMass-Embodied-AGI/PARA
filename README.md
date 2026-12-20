@@ -17,11 +17,6 @@ Zeyuan Yang<sup>*</sup>, Zhuohao Chen<sup>*</sup>, Jiaben Chen, Yao Zhang, Maoha
 
 ## Installation
 
-```shell
-git clone https://github.com/UMass-Embodied-AGI/PARA.git
-cd PARA
-```
-
 For PARA, install the evaluation tools and the backends used in the example.
 
 ```shell
