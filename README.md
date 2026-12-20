@@ -76,16 +76,13 @@ Use a new output directory when changing the evaluation setup.
 Within each prompt group, the highest-reward valid rollout teaches the rollouts with
 negative advantages. The shortest response breaks ties.
 
-The training code builds on Vision-SR1, EasyR1 and veRL. The [GRAD implementation](./grad)
-contains the attention hook, loss and training configuration.
-
-Train Qwen3-VL-4B-Instruct on Vision-SR1-47K with four GPUs.
+Train Qwen3-VL-4B-Instruct on Vision-SR1-47K with eight GPUs.
 
 ```shell
 bash grad/train.sh
 ```
 
-For Qwen3-VL-2B-Instruct, use the same settings with a separate checkpoint directory.
+For Qwen3-VL-2B-Instruct, use the same eight-GPU script with a separate checkpoint directory.
 
 ```shell
 bash grad/train.sh \
