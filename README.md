@@ -44,13 +44,13 @@ bash grad/install.sh
 **Perception and Reasoning Attribution (PARA)** measures how often better visual
 information or stronger reasoning helps a model correct its errors.
 
-Prepare `N` questions from MMStar. Replace `N` with the desired sample size.
+Prepare `N` questions from `DATASET`. Replace `DATASET`, `SPLIT`, and `N` with your values.
 
 ```shell
 python -m para.make_items \
-    --dataset Lin-Chen/MMStar --config val --split val \
+    --dataset DATASET --split SPLIT \
     --question question --answer answer --image image \
-    --multiple_choice --n N --out items/mmstar
+    --n N --out items/dataset
 ```
 
 This example evaluates Qwen3-VL-4B-Instruct locally with GPT-6 Astra as the reference model.
@@ -58,10 +58,10 @@ Set `OPENAI_API_KEY` before running it.
 
 ```shell
 python -m para.run_para \
-    --items items/mmstar/items.jsonl \
+    --items items/dataset/items.jsonl \
     --target vllm:Qwen/Qwen3-VL-4B-Instruct \
     --oracle openai:gpt-6-astra \
-    --out para_out/mmstar
+    --out para_out/dataset
 ```
 
 Replace the `--oracle` model name to use a different reference model.
