@@ -45,7 +45,7 @@ Prepare `N` questions from `DATASET`. Replace `DATASET`, `SPLIT`, and `N` with y
 python -m para.make_items \
     --dataset DATASET --split SPLIT \
     --question question --answer answer --image image \
-    --n N --out items/dataset
+    --n N --out items/DATASET
 ```
 
 This example evaluates Qwen3-VL-4B-Instruct locally with GPT-6 Astra as the reference model.
@@ -53,10 +53,10 @@ Set `OPENAI_API_KEY` before running it.
 
 ```shell
 python -m para.run_para \
-    --items items/dataset/items.jsonl \
+    --items items/DATASET/items.jsonl \
     --target vllm:Qwen/Qwen3-VL-4B-Instruct \
     --oracle openai:gpt-6-astra \
-    --out para_out/dataset
+    --out para_out/DATASET
 ```
 
 Replace the `--oracle` model name to use a different reference model.
